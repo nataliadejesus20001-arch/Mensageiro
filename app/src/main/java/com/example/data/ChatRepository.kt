@@ -54,8 +54,13 @@ class ChatRepository(
             val snap = userRef.get().await()
 
             if (!snap.exists()) {
-                val email = (user.email ?: "usuario@cifrachat.app").take(160)
-                val displayName = (user.displayName?.takeIf { it.isNotBlank() }
+                val email = (user.email ?: "usuario@users.cifrachat.app").take(160)
+                val chosenName = com.example.auth.UsernameAuthHelper.pendingDisplayName
+                val chosenAvatar = com.example.auth.UsernameAuthHelper.pendingAvatarBase64.orEmpty()
+                com.example.auth.UsernameAuthHelper.pendingDisplayName = null
+                com.example.auth.UsernameAuthHelper.pendingAvatarBase64 = null
+                val displayName = (chosenName?.takeIf { it.isNotBlank() }
+                    ?: user.displayName?.takeIf { it.isNotBlank() }
                     ?: email.substringBefore("@").replaceFirstChar { it.uppercase() })
                     .take(80)
                 val username = sanitizeHandle(email.substringBefore("@"), uid)
@@ -73,6 +78,7 @@ class ChatRepository(
                     "phoneVerified" to false,
                     "verifiedBadge" to false,
                     "avatarColorHex" to color,
+                    "avatarBase64" to chosenAvatar,
                     "publicKeyBase64" to keys.publicKeyBase64,
                     "safetyFingerprint" to keys.safetyFingerprint,
                     "role" to if (isBootstrapAdmin) "admin" else "user",
@@ -94,6 +100,7 @@ class ChatRepository(
                     "username" to username,
                     "bio" to "Protegido com criptografia ponta a ponta",
                     "avatarColorHex" to color,
+                    "avatarBase64" to chosenAvatar,
                     "publicKeyBase64" to keys.publicKeyBase64,
                     "safetyFingerprint" to keys.safetyFingerprint,
                     "verifiedBadge" to false,
@@ -159,23 +166,21 @@ class ChatRepository(
                 throw error
             }
 
-    suspend fun updatePhoneRegistration(uid: String, phoneNumber: String, verified: Boolean): Result<Unit> {
+    suspend fun updateAvatar(uid: String, avatarBase64: String): Result<Unit> {
         val path = "users/$uid"
         return try {
             val currentUid = requireUserId()
             check(currentUid == uid)
-            val cleanPhone = phoneNumber.trim().take(24)
-            require(cleanPhone.length in 8..24) { "Informe um número de telefone válido." }
+            require(avatarBase64.length <= 80_000) { "A imagem selecionada ficou grande demais." }
             db.collection("users").document(uid).update(
                 mapOf(
-                    "phoneNumber" to cleanPhone,
-                    "phoneVerified" to verified,
+                    "avatarBase64" to avatarBase64,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
             db.collection("directory").document(uid).update(
                 mapOf(
-                    "phoneVerified" to verified,
+                    "avatarBase64" to avatarBase64,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -285,6 +290,19 @@ class ChatRepository(
                 throw error
             }
 
+    fun observePublicChannels(uid: String): Flow<List<Conversation>> =
+        db.collection("conversations")
+            .whereEqualTo("convType", "channel")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: it.createdAt }
+            }
+            .catch { error ->
+                logIfFirestoreError(error, OperationType.LIST, "conversations_channels", uid)
+                throw error
+            }
+
     fun observeMessages(convId: String, uid: String): Flow<List<DecryptedMessage>> = flow {
         val path = "conversations/$convId/messages"
         emitAll(
@@ -331,6 +349,153 @@ class ChatRepository(
                     throw error
                 }
         )
+    }
+
+    suspend fun openOrCreateSavedMessages(currentUser: UserProfile): Result<Conversation> {
+        val convId = "saved_${currentUser.userId}".take(128)
+        val path = "conversations/$convId"
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUser.userId)
+            val convRef = db.collection("conversations").document(convId)
+            val snap = convRef.get().await()
+            if (snap.exists()) {
+                val existing = snap.toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: error("Falha ao abrir Mensagens Salvas.")
+                val updatedKeys = existing.memberPublicKeys.toMutableMap().apply {
+                    put(currentUser.userId, currentUser.publicKeyBase64)
+                }
+                if (updatedKeys != existing.memberPublicKeys) {
+                    convRef.update(
+                        mapOf(
+                            "memberPublicKeys" to updatedKeys,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+                return Result.success(existing.copy(memberPublicKeys = updatedKeys))
+            }
+
+            val payload = mapOf(
+                "title" to "Mensagens Salvas",
+                "convType" to "saved",
+                "createdBy" to uid,
+                "memberUids" to listOf(uid),
+                "memberNames" to mapOf(uid to currentUser.displayName),
+                "memberColors" to mapOf(uid to "#0284C7"),
+                "memberPublicKeys" to mapOf(uid to currentUser.publicKeyBase64),
+                "description" to "Seu cofre pessoal de notas, links e arquivos cifrados.",
+                "lastMessageLabel" to "Cofre pessoal pronto",
+                "lastMessageType" to "system",
+                "lastMessageSenderId" to uid,
+                "lastMessageAt" to FieldValue.serverTimestamp(),
+                "messageCount" to 0L,
+                "reportedCount" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            convRef.set(payload).await()
+            val created = convRef.get().await()
+                .toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: error("Falha ao criar Mensagens Salvas.")
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createChannel(
+        currentUser: UserProfile,
+        title: String,
+        handle: String,
+        description: String
+    ): Result<Conversation> {
+        val convRef = db.collection("conversations").document()
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUser.userId)
+            val safeTitle = title.trim().take(100)
+            require(safeTitle.isNotEmpty()) { "Informe um nome para o canal." }
+            val cleanHandle = sanitizeHandle(handle.ifBlank { safeTitle }, uid).take(40)
+            val safeDesc = description.trim().take(300)
+
+            val payload = mapOf(
+                "title" to safeTitle,
+                "convType" to "channel",
+                "createdBy" to uid,
+                "memberUids" to listOf(uid),
+                "memberNames" to mapOf(uid to currentUser.displayName),
+                "memberColors" to mapOf(uid to "#6366F1"),
+                "memberPublicKeys" to mapOf(uid to currentUser.publicKeyBase64),
+                "adminUids" to listOf(uid),
+                "handle" to cleanHandle,
+                "description" to safeDesc,
+                "lastMessageLabel" to "Canal de transmissão criado",
+                "lastMessageType" to "system",
+                "lastMessageSenderId" to uid,
+                "lastMessageAt" to FieldValue.serverTimestamp(),
+                "messageCount" to 0L,
+                "reportedCount" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            convRef.set(payload).await()
+            val created = convRef.get().await()
+                .toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: error("Falha ao criar canal.")
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, convRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun joinChannel(currentUser: UserProfile, channel: Conversation): Result<Conversation> {
+        val path = "conversations/${channel.id}"
+        return try {
+            val uid = requireUserId()
+            check(uid == currentUser.userId)
+            if (channel.memberUids.contains(uid)) return Result.success(channel)
+
+            val updatedUids = (channel.memberUids + uid).distinct().take(50)
+            val updatedNames = channel.memberNames.toMutableMap().apply {
+                put(uid, currentUser.displayName.take(80))
+            }
+            val updatedColors = channel.memberColors.toMutableMap().apply {
+                put(uid, currentUser.avatarColorHex)
+            }
+            val updatedKeys = channel.memberPublicKeys.toMutableMap().apply {
+                put(uid, currentUser.publicKeyBase64)
+            }
+
+            db.document(path).update(
+                mapOf(
+                    "memberUids" to updatedUids,
+                    "memberNames" to updatedNames,
+                    "memberColors" to updatedColors,
+                    "memberPublicKeys" to updatedKeys,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(
+                channel.copy(
+                    memberUids = updatedUids,
+                    memberNames = updatedNames,
+                    memberColors = updatedColors,
+                    memberPublicKeys = updatedKeys
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
     }
 
     suspend fun openOrCreateDirectConversation(
@@ -433,6 +598,7 @@ class ChatRepository(
                 "memberNames" to names,
                 "memberColors" to colors,
                 "memberPublicKeys" to pubKeys,
+                "adminUids" to listOf(uid),
                 "lastMessageLabel" to "Grupo cifrado criado",
                 "lastMessageType" to "system",
                 "lastMessageSenderId" to uid,
@@ -459,17 +625,37 @@ class ChatRepository(
         conversation: Conversation,
         sender: UserProfile,
         text: String,
-        attachment: PendingAttachment? = null
+        attachment: PendingAttachment? = null,
+        replyToId: String = "",
+        replyToSender: String = "",
+        forwardedFrom: String = "",
+        audioDurationSec: Long = 0L,
+        stickerEmoji: String? = null,
+        pollDraft: PollDraft? = null
     ): Result<Unit> {
         val convRef = db.collection("conversations").document(conversation.id)
         val msgRef = convRef.collection("messages").document()
         return try {
             val uid = requireUserId()
             check(uid == sender.userId)
-            val messageBody = text.trim().ifEmpty {
-                attachment?.let { "Arquivo: ${it.name}" }.orEmpty()
+            val cleanPollOptions = pollDraft?.options
+                ?.map { it.trim().take(80) }
+                ?.filter { it.isNotEmpty() }
+                ?.take(6)
+                .orEmpty()
+
+            val messageBody = when {
+                !stickerEmoji.isNullOrBlank() -> stickerEmoji
+                pollDraft != null -> pollDraft.question.trim().take(240)
+                text.trim().isNotEmpty() -> text.trim()
+                attachment?.type == "audio" -> "Mensagem de voz (${audioDurationSec.coerceAtLeast(1L)}s)"
+                attachment != null -> "Arquivo: ${attachment.name}"
+                else -> ""
             }
             require(messageBody.isNotEmpty()) { "Digite uma mensagem ou selecione um arquivo." }
+            if (pollDraft != null) {
+                require(cleanPollOptions.size >= 2) { "Adicione pelo menos 2 opções na enquete." }
+            }
 
             // Ensure sender key is included
             val participantKeys = conversation.memberPublicKeys.toMutableMap().apply {
@@ -483,10 +669,16 @@ class ChatRepository(
                 inlineMediaBytes = inlineBytes
             )
             val msgType = when {
+                !stickerEmoji.isNullOrBlank() -> "sticker"
+                pollDraft != null -> "poll"
+                attachment?.type == "audio" -> "audio"
                 attachment?.type == "image" -> "image"
                 attachment != null -> "file"
                 else -> "text"
             }
+            val expiresAtMs = if (conversation.autoDeleteSeconds > 0L) {
+                System.currentTimeMillis() + conversation.autoDeleteSeconds * 1000L
+            } else 0L
 
             val rawMap = mutableMapOf<String, Any?>(
                 "conversationId" to conversation.id,
@@ -503,6 +695,14 @@ class ChatRepository(
                 "mediaMimeType" to attachment?.mimeType?.take(120),
                 "mediaSizeBytes" to attachment?.sizeBytes?.coerceAtMost(52_428_800L),
                 "mediaInlineCipher" to envelope.mediaInlineCipherBase64,
+                "audioDurationSec" to audioDurationSec.coerceIn(0L, 600L).takeIf { msgType == "audio" },
+                "replyToId" to replyToId.take(128).ifBlank { null },
+                "replyToSender" to replyToSender.take(80).ifBlank { null },
+                "forwardedFrom" to forwardedFrom.take(80).ifBlank { null },
+                "expiresAtMs" to expiresAtMs.takeIf { it > 0L },
+                "pollQuestion" to pollDraft?.question?.trim()?.take(240),
+                "pollOptions" to cleanPollOptions.takeIf { msgType == "poll" },
+                "pollVotesByUid" to if (msgType == "poll") emptyMap<String, Long>() else null,
                 "moderationStatus" to "clean",
                 "reportCount" to 0L,
                 "readBy" to listOf(uid),
@@ -517,6 +717,9 @@ class ChatRepository(
             val genericLabel = when (msgType) {
                 "image" -> "Imagem criptografada"
                 "file" -> "Arquivo criptografado"
+                "audio" -> "Áudio criptografado"
+                "poll" -> "Enquete cifrada"
+                "sticker" -> "Figurinha cifrada"
                 else -> "Mensagem criptografada"
             }
             convRef.update(
@@ -537,6 +740,244 @@ class ChatRepository(
             Result.failure(e)
         }
     }
+
+    suspend fun editEncryptedMessage(
+        conversation: Conversation,
+        message: EncryptedMessage,
+        sender: UserProfile,
+        newText: String
+    ): Result<Unit> {
+        val path = "conversations/${conversation.id}/messages/${message.id}"
+        return try {
+            val uid = requireUserId()
+            check(uid == sender.userId && message.senderId == uid)
+            val clean = newText.trim()
+            require(clean.isNotEmpty()) { "A mensagem editada não pode ficar vazia." }
+            val participantKeys = conversation.memberPublicKeys.toMutableMap().apply {
+                put(sender.userId, sender.publicKeyBase64)
+            }
+            val envelope = crypto.encryptForParticipants(
+                plaintext = clean,
+                participantPublicKeys = participantKeys,
+                inlineMediaBytes = null
+            )
+            db.document(path).update(
+                mapOf(
+                    "ciphertext" to envelope.ciphertextBase64,
+                    "iv" to envelope.ivBase64,
+                    "encryptedKeys" to envelope.encryptedKeys,
+                    "editedFlag" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMessage(convId: String, messageId: String): Result<Unit> {
+        val path = "conversations/$convId/messages/$messageId"
+        return try {
+            requireUserId()
+            db.document(path).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleReaction(
+        convId: String,
+        messageId: String,
+        uid: String,
+        emoji: String,
+        currentReactions: Map<String, String>
+    ): Result<Unit> {
+        val path = "conversations/$convId/messages/$messageId"
+        return try {
+            val currentUid = requireUserId()
+            check(currentUid == uid)
+            val updated = currentReactions.toMutableMap()
+            if (updated[uid] == emoji) {
+                updated.remove(uid)
+            } else {
+                updated[uid] = emoji
+            }
+            db.document(path).update(
+                mapOf(
+                    "reactionsByUid" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun voteInPoll(
+        convId: String,
+        messageId: String,
+        uid: String,
+        optionIndex: Int,
+        currentVotes: Map<String, Long>
+    ): Result<Unit> {
+        val path = "conversations/$convId/messages/$messageId"
+        return try {
+            val currentUid = requireUserId()
+            check(currentUid == uid)
+            val updated = currentVotes.toMutableMap().apply {
+                put(uid, optionIndex.toLong())
+            }
+            db.document(path).update(
+                mapOf(
+                    "pollVotesByUid" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleConversationFlag(
+        convId: String,
+        field: String, // pinnedBy | mutedBy | archivedBy
+        uid: String,
+        currentlyOn: Boolean
+    ): Result<Unit> {
+        val path = "conversations/$convId"
+        return try {
+            val currentUid = requireUserId()
+            check(currentUid == uid)
+            require(field in setOf("pinnedBy", "mutedBy", "archivedBy"))
+            db.document(path).update(
+                mapOf(
+                    field to if (currentlyOn) FieldValue.arrayRemove(uid) else FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun pinMessage(convId: String, messageId: String, label: String): Result<Unit> {
+        val path = "conversations/$convId"
+        return try {
+            requireUserId()
+            db.document(path).update(
+                mapOf(
+                    "pinnedMessageId" to messageId.take(128),
+                    "pinnedMessageLabel" to label.trim().take(120),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unpinMessage(convId: String): Result<Unit> {
+        val path = "conversations/$convId"
+        return try {
+            requireUserId()
+            db.document(path).update(
+                mapOf(
+                    "pinnedMessageId" to "",
+                    "pinnedMessageLabel" to "",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setAutoDeleteTimer(convId: String, seconds: Long): Result<Unit> {
+        val path = "conversations/$convId"
+        return try {
+            requireUserId()
+            db.document(path).update(
+                mapOf(
+                    "autoDeleteSeconds" to seconds.coerceIn(0L, 604_800L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTypingStatus(
+        convId: String,
+        uid: String,
+        typing: Boolean,
+        currentTypingMap: Map<String, Long>
+    ): Result<Unit> {
+        val path = "conversations/$convId"
+        return try {
+            val currentUid = requireUserId()
+            check(currentUid == uid)
+            val updated = currentTypingMap.toMutableMap().apply {
+                if (typing) put(uid, System.currentTimeMillis()) else remove(uid)
+            }
+            db.document(path).update(
+                mapOf(
+                    "typingByUid" to updated,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun forwardMessage(
+        targetConversation: Conversation,
+        sender: UserProfile,
+        originalText: String,
+        originalSenderName: String
+    ): Result<Unit> = sendEncryptedMessage(
+        conversation = targetConversation,
+        sender = sender,
+        text = originalText,
+        forwardedFrom = originalSenderName.ifBlank { "Contato" }
+    )
 
     suspend fun markMessageRead(convId: String, messageId: String, uid: String): Result<Unit> {
         val path = "conversations/$convId/messages/$messageId"

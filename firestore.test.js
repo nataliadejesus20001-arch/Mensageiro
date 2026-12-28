@@ -300,3 +300,147 @@ test("Backups subcollection and reports follow strict ownership and admin rules"
     })
   );
 });
+
+test("Telegram features: channels discovery/join, saved messages, reactions, polls, and sender edit", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(5000);
+
+  // Create public channel
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("chan_news").set({
+      title: "Canal Privacidade",
+      convType: "channel",
+      createdBy: ALICE_UID,
+      memberUids: [ALICE_UID],
+      memberNames: { [ALICE_UID]: "Ana" },
+      memberColors: { [ALICE_UID]: "#0F513E" },
+      memberPublicKeys: { [ALICE_UID]: "keyA" },
+      description: "Novidades de segurança",
+      handle: "privacidade_br",
+      adminUids: [ALICE_UID],
+      lastMessageLabel: "Canal criado",
+      lastMessageType: "system",
+      lastMessageSenderId: ALICE_UID,
+      lastMessageAt: ts,
+      messageCount: 0,
+      reportedCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob can discover & subscribe to public channel
+  await assertSucceeds(bobDb.collection("conversations").where("convType", "==", "channel").get());
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("chan_news").update({
+      memberUids: [ALICE_UID, BOB_UID],
+      memberNames: { [ALICE_UID]: "Ana", [BOB_UID]: "Bruno" },
+      memberColors: { [ALICE_UID]: "#0F513E", [BOB_UID]: "#0284C7" },
+      memberPublicKeys: { [ALICE_UID]: "keyA", [BOB_UID]: "keyB" },
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Create poll message with reaction & pin metadata
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("chan_news").collection("messages").doc("poll_1").set({
+      conversationId: "chan_news",
+      senderId: ALICE_UID,
+      senderName: "Ana",
+      memberUids: [ALICE_UID, BOB_UID],
+      messageType: "poll",
+      ciphertext: "cG9sbA==",
+      iv: "MTIzNDU2Nzg5MDEy",
+      encryptedKeys: { [ALICE_UID]: "wA", [BOB_UID]: "wB" },
+      encryptionAlgo: "AES-256-GCM+RSA-OAEP",
+      keyFingerprint: "4F9A-82C1",
+      pollQuestion: "Qual recurso prefere?",
+      pollOptions: ["Canais", "Enquetes", "Voz E2EE"],
+      pollVotesByUid: {},
+      reactionsByUid: {},
+      moderationStatus: "clean",
+      reportCount: 0,
+      readBy: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob votes and reacts; cannot edit ciphertext
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("chan_news").collection("messages").doc("poll_1").update({
+      pollVotesByUid: { [BOB_UID]: 2 },
+      reactionsByUid: { [BOB_UID]: "🔥" },
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("conversations").doc("chan_news").collection("messages").doc("poll_1").update({
+      ciphertext: "dGFtcGVyZWQ=",
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Sender Alice can edit message
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("chan_news").collection("messages").doc("poll_1").update({
+      ciphertext: "ZWRpdGVk",
+      editedFlag: true,
+      updatedAt: pastDate(300),
+    })
+  );
+});
+
+test("Profile photo avatarBase64 update allowed for owner within size limit", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(makeUserPayload(ALICE_UID, "alice@users.cifrachat.app")));
+  await assertSucceeds(aliceDb.collection("directory").doc(ALICE_UID).set(makeDirectoryPayload(ALICE_UID)));
+
+  const validAvatar = "A".repeat(12000);
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      avatarBase64: validAvatar,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("directory").doc(ALICE_UID).update({
+      avatarBase64: validAvatar,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Oversized avatarBase64 (>80000 chars) rejected on both users & directory
+  const oversizedAvatar = "B".repeat(80001);
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      avatarBase64: oversizedAvatar,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("directory").doc(ALICE_UID).update({
+      avatarBase64: oversizedAvatar,
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Non-owner cannot overwrite avatarBase64
+  await assertFails(
+    bobDb.collection("directory").doc(ALICE_UID).update({
+      avatarBase64: validAvatar,
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // Removing photo (empty string) succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      avatarBase64: "",
+      updatedAt: pastDate(200),
+    })
+  );
+});
+

@@ -1,8 +1,17 @@
 package com.example.ui.components
 
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.asImageBitmap
+import java.io.ByteArrayOutputStream
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,6 +95,25 @@ fun formatBytes(bytes: Long): String = when {
     else -> String.format(Locale("pt", "BR"), "%.1f MB", bytes / (1024.0 * 1024.0))
 }
 
+fun encodeAvatarImage(resolver: ContentResolver, uri: Uri): String? = runCatching {
+    val raw = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: return null
+    val side = minOf(raw.width, raw.height)
+    val left = (raw.width - side) / 2
+    val top = (raw.height - side) / 2
+    val cropped = Bitmap.createBitmap(raw, left, top, side, side)
+    val scaled = if (side != 180) Bitmap.createScaledBitmap(cropped, 180, 180, true) else cropped
+    val out = ByteArrayOutputStream()
+    scaled.compress(Bitmap.CompressFormat.JPEG, 76, out)
+    val bytes = out.toByteArray()
+    if (bytes.size > 56_000) {
+        val outLow = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 55, outLow)
+        Base64.encodeToString(outLow.toByteArray(), Base64.NO_WRAP)
+    } else {
+        Base64.encodeToString(bytes, Base64.NO_WRAP)
+    }
+}.getOrNull()
+
 @Composable
 fun UserAvatar(
     name: String,
@@ -94,10 +122,19 @@ fun UserAvatar(
     verifiedBadge: Boolean = false,
     isGroup: Boolean = false,
     groupIcon: ImageVector? = null,
+    avatarBase64: String = "",
     modifier: Modifier = Modifier
 ) {
     val extras = LocalCipherExtras.current
     val bgColor = parseHexColor(colorHex, MaterialTheme.colorScheme.primary)
+    val bitmap = remember(avatarBase64, isGroup) {
+        if (!isGroup && avatarBase64.isNotBlank()) {
+            runCatching {
+                val bytes = Base64.decode(avatarBase64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        } else null
+    }
     Box(modifier = modifier.size(size)) {
         Box(
             modifier = Modifier
@@ -106,7 +143,14 @@ fun UserAvatar(
                 .background(bgColor.copy(alpha = 0.92f)),
             contentAlignment = Alignment.Center
         ) {
-            if (isGroup && groupIcon != null) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap,
+                    contentDescription = "Foto de perfil de $name",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(size).clip(CircleShape)
+                )
+            } else if (isGroup && groupIcon != null) {
                 Icon(
                     imageVector = groupIcon,
                     contentDescription = null,

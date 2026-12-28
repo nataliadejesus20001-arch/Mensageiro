@@ -17,10 +17,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -57,11 +58,14 @@ fun ContactsScreen(
     directoryState: UiState<List<DirectoryEntry>>,
     onStartDirectChat: (DirectoryEntry) -> Unit,
     onCreateGroup: (String, List<DirectoryEntry>) -> Unit,
+    onCreateChannel: (String, String, String) -> Unit,
+    onOpenSavedMessages: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extras = LocalCipherExtras.current
     var query by remember { mutableStateOf("") }
     var showGroupDialog by remember { mutableStateOf(false) }
+    var showChannelDialog by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -83,13 +87,61 @@ fun ContactsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            FilledTonalButton(
-                onClick = { showGroupDialog = true },
-                modifier = Modifier.testTag("open_create_group_button")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(
+                    onClick = { showChannelDialog = true },
+                    modifier = Modifier.testTag("contacts_create_channel_btn")
+                ) {
+                    Icon(Icons.Filled.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text("Canal")
+                }
+                FilledTonalButton(
+                    onClick = { showGroupDialog = true },
+                    modifier = Modifier.testTag("open_create_group_button")
+                ) {
+                    Icon(Icons.Filled.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text("Grupo")
+                }
+            }
+        }
+
+        // Saved Messages Shortcut
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp)
+                .clickable(onClick = onOpenSavedMessages)
+                .testTag("contacts_saved_messages_card"),
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(Icons.Filled.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(6.dp))
-                Text("Grupo")
+                UserAvatar(
+                    name = "Salvas",
+                    colorHex = "#0284C7",
+                    size = 44.dp,
+                    isGroup = true,
+                    groupIcon = Icons.Filled.Bookmark
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Mensagens Salvas",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Seu cofre pessoal de notas, áudios e arquivos cifrados",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
 
@@ -108,7 +160,7 @@ fun ContactsScreen(
 
         InfoBanner(
             icon = Icons.Filled.Key,
-            text = "E-mail e telefone ficam isolados por segurança. Somente nomes públicos e chaves RSA-2048 aparecem aqui.",
+            text = "Identidade privada: apenas nomes de exibição, @usuario e chaves públicas RSA-2048 aparecem aqui.",
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
         )
 
@@ -150,7 +202,7 @@ fun ContactsScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "Quando outra conta Google entrar no CifraChat, ela aparecerá automaticamente aqui com sua chave pública pronta para E2EE.",
+                                text = "Quando outro usuário criar conta no CifraChat, ele aparecerá automaticamente aqui com sua chave pública pronta para E2EE.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -180,7 +232,8 @@ fun ContactsScreen(
                                         name = entry.displayName,
                                         colorHex = entry.avatarColorHex,
                                         size = 48.dp,
-                                        verifiedBadge = entry.verifiedBadge
+                                        verifiedBadge = entry.verifiedBadge,
+                                        avatarBase64 = entry.avatarBase64
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(
@@ -193,14 +246,6 @@ fun ContactsScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            if (entry.phoneVerified) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.PhoneAndroid,
-                                                    contentDescription = "Telefone verificado",
-                                                    tint = extras.verifiedBlue,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
                                         }
                                         Text(
                                             text = "@${entry.username}",
@@ -302,6 +347,16 @@ fun ContactsScreen(
                 TextButton(onClick = { showGroupDialog = false }) {
                     Text("Cancelar")
                 }
+            }
+        )
+    }
+
+    if (showChannelDialog) {
+        CreateChannelDialog(
+            onDismiss = { showChannelDialog = false },
+            onCreate = { title, handle, desc ->
+                onCreateChannel(title, handle, desc)
+                showChannelDialog = false
             }
         )
     }

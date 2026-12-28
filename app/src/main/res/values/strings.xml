@@ -2,13 +2,13 @@
     <string name="app_name">CifraChat</string>
     <string name="tagline_e2ee">Mensagens protegidas com criptografia de ponta a ponta</string>
     <string name="auth_title">CifraChat</string>
-    <string name="auth_subtitle">Conversas privadas, arquivos e backup seguro sob o seu controle.</string>
-    <string name="auth_sign_in_google">Entrar com Google</string>
+    <string name="auth_subtitle">Conversas privadas, canais e backup seguro com usuário e senha.</string>
+    <string name="auth_sign_in_google">Entrar</string>
     <string name="auth_feature_e2ee">AES-256-GCM + RSA-2048 ponta a ponta</string>
     <string name="auth_feature_media">Envio de fotos, vídeos e documentos cifrados</string>
     <string name="auth_feature_push">Notificações em tempo real</string>
     <string name="auth_feature_backup">Backup criptografado e gestão administrativa</string>
-    <string name="auth_notice_sms">A autenticação na nuvem usa Google Sign-In. Após entrar, você pode cadastrar e validar seu número de telefone no perfil.</string>
+    <string name="auth_notice_sms">Acesso privado apenas por usuário e senha. Nenhum e-mail ou telefone é solicitado.</string>
     <string name="nav_chats">Conversas</string>
     <string name="nav_contacts">Contatos</string>
     <string name="nav_backup">Backup</string>

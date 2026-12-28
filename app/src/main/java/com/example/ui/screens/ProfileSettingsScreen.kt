@@ -3,9 +3,13 @@ package com.example.ui.screens
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,18 +20,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,29 +49,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.text.input.KeyboardType
-import com.example.auth.PhoneAuthHelper
-import com.example.auth.findActivity
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.example.auth.UsernameAuthHelper
 import com.example.data.UserProfile
 import com.example.notifications.RealtimeNotificationHelper
 import com.example.ui.components.SectionTitle
 import com.example.ui.components.StatusPill
 import com.example.ui.components.UserAvatar
-import com.example.ui.theme.LocalCipherExtras
-import com.google.firebase.auth.PhoneAuthProvider
-import kotlinx.coroutines.delay
+import com.example.ui.components.encodeAvatarImage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun ProfileSettingsScreen(
@@ -71,82 +76,24 @@ fun ProfileSettingsScreen(
     themeMode: String,
     isBusy: Boolean,
     onChangeTheme: (String) -> Unit,
-    onSavePhone: (String, Boolean) -> Unit,
     onSaveProfile: (displayName: String, username: String, bio: String, pushEnabled: Boolean, readReceipts: Boolean) -> Unit,
+    onUpdateAvatar: (String) -> Unit,
     onRotateKeys: () -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val extras = LocalCipherExtras.current
+    val scope = rememberCoroutineScope()
 
     var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName.orEmpty()) }
     var username by remember(profile?.username) { mutableStateOf(profile?.username.orEmpty()) }
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio.orEmpty()) }
-    var phoneInput by remember(profile?.phoneNumber) { mutableStateOf(profile?.phoneNumber.orEmpty()) }
 
-    val scope = rememberCoroutineScope()
-    var showSmsDialog by remember { mutableStateOf(false) }
-    var verificationId by remember { mutableStateOf<String?>(null) }
-    var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
-    var normalizedPhone by remember { mutableStateOf("") }
-    var enteredCode by remember { mutableStateOf("") }
-    var isSendingSms by remember { mutableStateOf(false) }
-    var isVerifyingCode by remember { mutableStateOf(false) }
-    var smsError by remember { mutableStateOf<String?>(null) }
-    var resendSeconds by remember { mutableIntStateOf(0) }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmNewPassword by remember { mutableStateOf("") }
+    var isUpdatingPassword by remember { mutableStateOf(false) }
+    var passwordMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var showRotateConfirm by remember { mutableStateOf(false) }
-
-    LaunchedEffect(showSmsDialog, resendSeconds) {
-        if (showSmsDialog && resendSeconds > 0) {
-            delay(1000L)
-            resendSeconds--
-        }
-    }
-
-    fun triggerSendSms(isResend: Boolean) {
-        val activity = context.findActivity() ?: run {
-            smsError = "Não foi possível iniciar o envio de SMS sem uma Activity ativa."
-            return
-        }
-        smsError = null
-        isSendingSms = true
-        PhoneAuthHelper.sendSmsCode(
-            activity = activity,
-            rawPhone = phoneInput,
-            resendToken = if (isResend) resendToken else null,
-            onCodeSent = { vId, token, normalized ->
-                isSendingSms = false
-                verificationId = vId
-                resendToken = token
-                normalizedPhone = normalized
-                phoneInput = normalized
-                enteredCode = ""
-                resendSeconds = 60
-                showSmsDialog = true
-            },
-            onAutoVerified = { credential, normalized ->
-                normalizedPhone = normalized
-                phoneInput = normalized
-                scope.launch {
-                    PhoneAuthHelper.linkOrUpdatePhoneCredential(credential)
-                        .onSuccess {
-                            isSendingSms = false
-                            showSmsDialog = false
-                            onSavePhone(normalized, true)
-                        }
-                        .onFailure { err ->
-                            isSendingSms = false
-                            smsError = err.message ?: "Erro ao vincular número verificado."
-                        }
-                }
-            },
-            onError = { msg ->
-                isSendingSms = false
-                smsError = msg
-            }
-        )
-    }
 
     var hasNotifPerm by remember {
         mutableStateOf(RealtimeNotificationHelper.hasNotificationPermission(context))
@@ -154,6 +101,24 @@ fun ProfileSettingsScreen(
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { hasNotifPerm = it }
+
+    var isProcessingAvatar by remember { mutableStateOf(false) }
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            isProcessingAvatar = true
+            scope.launch {
+                val encoded = withContext(Dispatchers.IO) {
+                    encodeAvatarImage(context.contentResolver, uri)
+                }
+                isProcessingAvatar = false
+                if (!encoded.isNullOrBlank()) {
+                    onUpdateAvatar(encoded)
+                }
+            }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -169,47 +134,133 @@ fun ProfileSettingsScreen(
         }
 
         if (profile != null) {
-            // Identity Header Card
+            // Identity Header Card (username only — no email or phone)
             item {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        UserAvatar(
-                            name = profile.displayName,
-                            colorHex = profile.avatarColorHex,
-                            size = 64.dp,
-                            verifiedBadge = profile.verifiedBadge
-                        )
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(profile.displayName, style = MaterialTheme.typography.titleLarge)
-                            Text(profile.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (profile.hasAdminAccess()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !isBusy && !isProcessingAvatar) {
+                                        avatarPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                    .testTag("profile_avatar_picker"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                UserAvatar(
+                                    name = profile.displayName,
+                                    colorHex = profile.avatarColorHex,
+                                    size = 72.dp,
+                                    verifiedBadge = profile.verifiedBadge,
+                                    avatarBase64 = profile.avatarBase64
+                                )
+                                if (isProcessingAvatar) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(72.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(24.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                            .padding(5.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PhotoCamera,
+                                            contentDescription = "Alterar foto de perfil",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(profile.displayName, style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    "@${profile.username}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (profile.hasAdminAccess()) {
+                                        StatusPill(
+                                            text = "Administrador",
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
                                     StatusPill(
-                                        text = "Administrador",
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        text = if (profile.status == "active") "Conta ativa" else "Suspensa",
+                                        containerColor = if (profile.status == "active") MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
+                                        contentColor = if (profile.status == "active") MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer
                                     )
                                 }
-                                StatusPill(
-                                    text = if (profile.status == "active") "Conta ativa" else "Suspensa",
-                                    containerColor = if (profile.status == "active") MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer,
-                                    contentColor = if (profile.status == "active") MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onErrorContainer
-                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    avatarPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                enabled = !isBusy && !isProcessingAvatar,
+                                modifier = Modifier.weight(1f).testTag("change_avatar_btn")
+                            ) {
+                                Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(if (profile.avatarBase64.isBlank()) "Adicionar foto" else "Alterar foto")
+                            }
+                            if (profile.avatarBase64.isNotBlank()) {
+                                TextButton(
+                                    onClick = { onUpdateAvatar("") },
+                                    enabled = !isBusy && !isProcessingAvatar,
+                                    colors = ButtonDefaults.textButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.error
+                                    ),
+                                    modifier = Modifier.testTag("remove_avatar_btn")
+                                ) {
+                                    Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("Remover")
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Phone Registration & SMS Verification Card
+            // Password Management Card
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -217,67 +268,70 @@ fun ProfileSettingsScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Filled.PhoneAndroid, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text("Telefone & SMS", style = MaterialTheme.typography.titleMedium)
-                            }
-                            StatusPill(
-                                text = if (profile.phoneVerified) "Verificado" else "Pendente",
-                                containerColor = if (profile.phoneVerified) MaterialTheme.colorScheme.primaryContainer else extras.warningContainer,
-                                contentColor = if (profile.phoneVerified) MaterialTheme.colorScheme.onPrimaryContainer else extras.warning
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(Icons.Filled.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text("Alterar senha", style = MaterialTheme.typography.titleMedium)
                         }
                         OutlinedTextField(
-                            value = phoneInput,
+                            value = newPassword,
                             onValueChange = {
-                                phoneInput = it
-                                smsError = null
+                                newPassword = it
+                                passwordMessage = null
                             },
-                            label = { Text("Número com DDD (E.164)") },
-                            placeholder = { Text("+5511999990000") },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            label = { Text("Nova senha") },
+                            placeholder = { Text("Mínimo de 6 caracteres") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("phone_number_input")
+                            modifier = Modifier.fillMaxWidth().testTag("new_password_input")
                         )
-                        Text(
-                            "Enviaremos um código real de 6 dígitos por SMS via Firebase Phone Auth para vincular este número à sua conta Google.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        OutlinedTextField(
+                            value = confirmNewPassword,
+                            onValueChange = {
+                                confirmNewPassword = it
+                                passwordMessage = null
+                            },
+                            label = { Text("Confirmar nova senha") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("confirm_new_password_input")
                         )
-                        if (!smsError.isNullOrBlank() && !showSmsDialog) {
+                        passwordMessage?.let { (ok, msg) ->
                             Text(
-                                text = smsError.orEmpty(),
+                                text = msg,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
+                                color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                             )
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { triggerSendSms(isResend = false) },
-                                enabled = phoneInput.trim().length >= 8 && !isBusy && !isSendingSms,
-                                modifier = Modifier.weight(1f).testTag("verify_phone_sms_btn")
-                            ) {
-                                if (isSendingSms) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                } else {
-                                    Text("Enviar SMS")
+                        Button(
+                            onClick = {
+                                isUpdatingPassword = true
+                                passwordMessage = null
+                                scope.launch {
+                                    UsernameAuthHelper.changePassword(newPassword, confirmNewPassword)
+                                        .onSuccess {
+                                            newPassword = ""
+                                            confirmNewPassword = ""
+                                            passwordMessage = true to "Senha atualizada com sucesso."
+                                        }
+                                        .onFailure { err ->
+                                            passwordMessage = false to (err.message ?: "Erro ao atualizar senha.")
+                                        }
+                                    isUpdatingPassword = false
                                 }
-                            }
-                            OutlinedButton(
-                                onClick = { onSavePhone(PhoneAuthHelper.normalizePhoneE164(phoneInput), false) },
-                                enabled = phoneInput.trim().length >= 8 && !isBusy && !isSendingSms,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Salvar")
+                            },
+                            enabled = newPassword.isNotEmpty() && confirmNewPassword.isNotEmpty() && !isUpdatingPassword,
+                            modifier = Modifier.fillMaxWidth().testTag("update_password_btn")
+                        ) {
+                            if (isUpdatingPassword) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Text("Atualizar senha")
                             }
                         }
                     }
@@ -450,98 +504,6 @@ fun ProfileSettingsScreen(
             }
             Spacer(Modifier.height(84.dp))
         }
-    }
-
-    if (showSmsDialog) {
-        AlertDialog(
-            onDismissRequest = {
-                if (!isVerifyingCode) {
-                    showSmsDialog = false
-                    smsError = null
-                }
-            },
-            icon = { Icon(Icons.Filled.Verified, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
-            title = { Text("Digite o código SMS") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "Enviamos um SMS de verificação para $normalizedPhone. Insira o código de 6 dígitos recebido:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = enteredCode,
-                        onValueChange = {
-                            enteredCode = it.filter { ch -> ch.isDigit() }.take(6)
-                            smsError = null
-                        },
-                        label = { Text("Código de 6 dígitos") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("sms_code_input")
-                    )
-                    if (!smsError.isNullOrBlank()) {
-                        Text(
-                            text = smsError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                    TextButton(
-                        onClick = { triggerSendSms(isResend = true) },
-                        enabled = resendSeconds == 0 && !isSendingSms && !isVerifyingCode,
-                        modifier = Modifier.testTag("resend_sms_btn")
-                    ) {
-                        Text(
-                            if (resendSeconds > 0) "Reenviar SMS em ${resendSeconds}s"
-                            else "Reenviar código SMS"
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val vId = verificationId ?: return@Button
-                        isVerifyingCode = true
-                        smsError = null
-                        scope.launch {
-                            PhoneAuthHelper.verifySmsCodeAndLink(vId, enteredCode)
-                                .onSuccess {
-                                    isVerifyingCode = false
-                                    showSmsDialog = false
-                                    onSavePhone(normalizedPhone, true)
-                                }
-                                .onFailure { err ->
-                                    isVerifyingCode = false
-                                    smsError = err.message ?: "Código inválido."
-                                }
-                        }
-                    },
-                    enabled = enteredCode.length == 6 && !isVerifyingCode,
-                    modifier = Modifier.testTag("confirm_sms_code_btn")
-                ) {
-                    if (isVerifyingCode) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    } else {
-                        Text("Confirmar")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showSmsDialog = false
-                        smsError = null
-                    },
-                    enabled = !isVerifyingCode
-                ) { Text("Cancelar") }
-            }
-        )
     }
 
     if (showRotateConfirm) {

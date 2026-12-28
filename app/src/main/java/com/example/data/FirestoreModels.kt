@@ -25,6 +25,7 @@ data class UserProfile(
     val phoneVerified: Boolean = false,
     val verifiedBadge: Boolean = false,
     val avatarColorHex: String = "#10B981",
+    val avatarBase64: String = "",
     val publicKeyBase64: String = "",
     val safetyFingerprint: String = "",
     val role: String = "user",
@@ -56,6 +57,7 @@ data class DirectoryEntry(
     val username: String = "",
     val bio: String = "",
     val avatarColorHex: String = "#10B981",
+    val avatarBase64: String = "",
     val publicKeyBase64: String = "",
     val safetyFingerprint: String = "",
     val verifiedBadge: Boolean = false,
@@ -70,12 +72,22 @@ data class DirectoryEntry(
 data class Conversation(
     @DocumentId val id: String = "",
     val title: String = "",
-    val convType: String = "direct",
+    val convType: String = "direct", // direct | group | channel | saved
     val createdBy: String = "",
     val memberUids: List<String> = emptyList(),
     val memberNames: Map<String, String> = emptyMap(),
     val memberColors: Map<String, String> = emptyMap(),
     val memberPublicKeys: Map<String, String> = emptyMap(),
+    val description: String = "",
+    val handle: String = "",
+    val pinnedMessageId: String = "",
+    val pinnedMessageLabel: String = "",
+    val pinnedBy: List<String> = emptyList(),
+    val mutedBy: List<String> = emptyList(),
+    val archivedBy: List<String> = emptyList(),
+    val adminUids: List<String> = emptyList(),
+    val typingByUid: Map<String, Long> = emptyMap(),
+    val autoDeleteSeconds: Long = 0L,
     val lastMessageLabel: String = "",
     val lastMessageType: String = "text",
     val lastMessageSenderId: String = "",
@@ -86,19 +98,31 @@ data class Conversation(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun displayTitleFor(currentUid: String): String {
-        if (convType == "group") return title
+        if (convType == "saved") return "Mensagens Salvas"
+        if (convType == "group" || convType == "channel") return title
         val peerUid = memberUids.firstOrNull { it != currentUid } ?: return title
         return memberNames[peerUid] ?: title
     }
 
     fun peerColorFor(currentUid: String): String {
-        if (convType == "group") return "#0F513E"
-        val peerUid = memberUids.firstOrNull { it != currentUid } ?: return "#10B981"
-        return memberColors[peerUid] ?: "#10B981"
+        return when (convType) {
+            "saved" -> "#0284C7"
+            "channel" -> "#6366F1"
+            "group" -> "#0F513E"
+            else -> {
+                val peerUid = memberUids.firstOrNull { it != currentUid } ?: return "#10B981"
+                memberColors[peerUid] ?: "#10B981"
+            }
+        }
     }
 
     fun peerUidFor(currentUid: String): String? =
         if (convType == "direct") memberUids.firstOrNull { it != currentUid } else null
+
+    fun canPost(uid: String): Boolean {
+        if (convType != "channel") return true
+        return createdBy == uid || adminUids.contains(uid)
+    }
 }
 
 @Keep
@@ -109,7 +133,7 @@ data class EncryptedMessage(
     val senderId: String = "",
     val senderName: String = "",
     val memberUids: List<String> = emptyList(),
-    val messageType: String = "text",
+    val messageType: String = "text", // text | image | file | audio | system | poll | sticker
     val ciphertext: String = "",
     val iv: String = "",
     val encryptedKeys: Map<String, String> = emptyMap(),
@@ -119,11 +143,26 @@ data class EncryptedMessage(
     val mediaMimeType: String = "",
     val mediaSizeBytes: Long = 0L,
     val mediaInlineCipher: String = "",
+    val audioDurationSec: Long = 0L,
+    val replyToId: String = "",
+    val replyToSender: String = "",
+    val forwardedFrom: String = "",
+    val editedFlag: Boolean = false,
+    val expiresAtMs: Long = 0L,
+    val reactionsByUid: Map<String, String> = emptyMap(),
+    val pollQuestion: String = "",
+    val pollOptions: List<String> = emptyList(),
+    val pollVotesByUid: Map<String, Long> = emptyMap(),
     val moderationStatus: String = "clean",
     val reportCount: Long = 0L,
     val readBy: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class PollDraft(
+    val question: String,
+    val options: List<String>
 )
 
 data class DecryptedMessage(

@@ -205,7 +205,7 @@ fun AdminPanelScreen(
                 OutlinedTextField(
                     value = userQuery,
                     onValueChange = { userQuery = it },
-                    placeholder = { Text("Buscar por nome, @handle ou e-mail") },
+                    placeholder = { Text("Buscar por nome ou @usuario") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
@@ -214,7 +214,6 @@ fun AdminPanelScreen(
                 val filtered = users.filter {
                     userQuery.isBlank() ||
                         it.displayName.contains(userQuery, ignoreCase = true) ||
-                        it.email.contains(userQuery, ignoreCase = true) ||
                         it.username.contains(userQuery, ignoreCase = true)
                 }
                 LazyColumn(
@@ -229,20 +228,21 @@ fun AdminPanelScreen(
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    UserAvatar(u.displayName, u.avatarColorHex, size = 46.dp, verifiedBadge = u.verifiedBadge)
+                                    UserAvatar(
+                                        name = u.displayName,
+                                        colorHex = u.avatarColorHex,
+                                        size = 46.dp,
+                                        verifiedBadge = u.verifiedBadge,
+                                        avatarBase64 = u.avatarBase64
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(u.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(u.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("@${u.username}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
                                             StatusPill(
                                                 text = if (u.status == "active") "Ativo" else "Suspenso",
                                                 containerColor = if (u.status == "active") MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
                                                 contentColor = if (u.status == "active") MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
-                                            )
-                                            StatusPill(
-                                                text = if (u.phoneVerified) "Tel. OK" else "Sem tel.",
-                                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             if (u.hasAdminAccess()) {
                                                 StatusPill("Admin", extras.warningContainer, extras.warning)
@@ -444,7 +444,6 @@ fun AdminPanelScreen(
             // ---------- 4. System Policies ----------
             4 -> {
                 var maxMb by remember(systemConfig.maxAttachmentMb) { mutableFloatStateOf(systemConfig.maxAttachmentMb.toFloat()) }
-                var requirePhone by remember(systemConfig.requirePhoneVerification) { mutableStateOf(systemConfig.requirePhoneVerification) }
                 var e2eeMandatory by remember(systemConfig.e2eeMandatory) { mutableStateOf(systemConfig.e2eeMandatory) }
                 var pushGlobal by remember(systemConfig.pushAlertsEnabled) { mutableStateOf(systemConfig.pushAlertsEnabled) }
                 var maintenance by remember(systemConfig.maintenanceMode) { mutableStateOf(systemConfig.maintenanceMode) }
@@ -465,7 +464,6 @@ fun AdminPanelScreen(
                                 Text("Tamanho máximo de anexo: ${maxMb.toInt()} MB", style = MaterialTheme.typography.bodyMedium)
                                 Slider(value = maxMb, onValueChange = { maxMb = it }, valueRange = 1f..50f)
                                 PolicyToggle("E2EE obrigatório em todas as salas", e2eeMandatory) { e2eeMandatory = it }
-                                PolicyToggle("Exigir telefone cadastrado", requirePhone) { requirePhone = it }
                                 PolicyToggle("Alertas push globais ativos", pushGlobal) { pushGlobal = it }
                                 PolicyToggle("Modo manutenção", maintenance) { maintenance = it }
                                 Text("Frequência padrão de backup:", style = MaterialTheme.typography.bodySmall)
@@ -479,7 +477,7 @@ fun AdminPanelScreen(
                                         onSaveSystemConfig(
                                             systemConfig.copy(
                                                 maxAttachmentMb = maxMb.toLong(),
-                                                requirePhoneVerification = requirePhone,
+                                                requirePhoneVerification = false,
                                                 e2eeMandatory = e2eeMandatory,
                                                 autoBackupDefaultFreq = defaultFreq,
                                                 pushAlertsEnabled = pushGlobal,

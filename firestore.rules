@@ -69,6 +69,7 @@ service cloud.firestore {
         (!('phoneVerified' in data) || data.phoneVerified is bool) &&
         (!('verifiedBadge' in data) || data.verifiedBadge is bool) &&
         isOptionalString(data, 'avatarColorHex', 12) &&
+        isOptionalString(data, 'avatarBase64', 80000) &&
         data.publicKeyBase64 is string && data.publicKeyBase64.size() >= 32 && data.publicKeyBase64.size() <= 4096 &&
         data.safetyFingerprint is string && data.safetyFingerprint.size() >= 8 && data.safetyFingerprint.size() <= 128 &&
         isValidRole(data.role) &&
@@ -90,6 +91,7 @@ service cloud.firestore {
         data.username is string && data.username.size() >= 2 && data.username.size() <= 40 &&
         isOptionalString(data, 'bio', 200) &&
         isOptionalString(data, 'avatarColorHex', 12) &&
+        isOptionalString(data, 'avatarBase64', 80000) &&
         data.publicKeyBase64 is string && data.publicKeyBase64.size() >= 32 && data.publicKeyBase64.size() <= 4096 &&
         data.safetyFingerprint is string && data.safetyFingerprint.size() >= 8 && data.safetyFingerprint.size() <= 128 &&
         (!('verifiedBadge' in data) || data.verifiedBadge is bool) &&
@@ -101,13 +103,23 @@ service cloud.firestore {
 
     function isValidConversation(data) {
       return data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
-        data.convType in ['direct', 'group'] &&
+        data.convType in ['direct', 'group', 'channel', 'saved'] &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
         (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
         data.memberNames is map && data.memberNames.size() <= 50 &&
         (!('memberColors' in data) || (data.memberColors is map && data.memberColors.size() <= 50)) &&
         (!('memberPublicKeys' in data) || (data.memberPublicKeys is map && data.memberPublicKeys.size() <= 50)) &&
+        isOptionalString(data, 'description', 300) &&
+        isOptionalString(data, 'handle', 40) &&
+        isOptionalString(data, 'pinnedMessageId', 128) &&
+        isOptionalString(data, 'pinnedMessageLabel', 120) &&
+        (!('pinnedBy' in data) || (data.pinnedBy is list && data.pinnedBy.size() <= 50 && (data.pinnedBy.size() == 0 || data.pinnedBy[0] is string))) &&
+        (!('mutedBy' in data) || (data.mutedBy is list && data.mutedBy.size() <= 50 && (data.mutedBy.size() == 0 || data.mutedBy[0] is string))) &&
+        (!('archivedBy' in data) || (data.archivedBy is list && data.archivedBy.size() <= 50 && (data.archivedBy.size() == 0 || data.archivedBy[0] is string))) &&
+        (!('adminUids' in data) || (data.adminUids is list && data.adminUids.size() <= 50 && (data.adminUids.size() == 0 || data.adminUids[0] is string))) &&
+        (!('typingByUid' in data) || (data.typingByUid is map && data.typingByUid.size() <= 50)) &&
+        (!('autoDeleteSeconds' in data) || (data.autoDeleteSeconds is int && data.autoDeleteSeconds >= 0 && data.autoDeleteSeconds <= 604800)) &&
         data.lastMessageLabel is string && data.lastMessageLabel.size() <= 120 &&
         isOptionalString(data, 'lastMessageType', 24) &&
         isOptionalString(data, 'lastMessageSenderId', 128) &&
@@ -124,7 +136,7 @@ service cloud.firestore {
         data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
         data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 50 &&
         (data.memberUids.size() == 0 || data.memberUids[0] is string) &&
-        data.messageType in ['text', 'image', 'file', 'audio', 'system'] &&
+        data.messageType in ['text', 'image', 'file', 'audio', 'system', 'poll', 'sticker'] &&
         data.ciphertext is string && data.ciphertext.size() >= 1 && data.ciphertext.size() <= 120000 &&
         data.iv is string && data.iv.size() >= 8 && data.iv.size() <= 128 &&
         data.encryptedKeys is map && data.encryptedKeys.size() >= 1 && data.encryptedKeys.size() <= 50 &&
@@ -134,6 +146,16 @@ service cloud.firestore {
         isOptionalString(data, 'mediaMimeType', 120) &&
         (!('mediaSizeBytes' in data) || (data.mediaSizeBytes is int && data.mediaSizeBytes >= 0 && data.mediaSizeBytes <= 52428800)) &&
         isOptionalString(data, 'mediaInlineCipher', 250000) &&
+        (!('audioDurationSec' in data) || (data.audioDurationSec is int && data.audioDurationSec >= 0 && data.audioDurationSec <= 600)) &&
+        isOptionalString(data, 'replyToId', 128) &&
+        isOptionalString(data, 'replyToSender', 80) &&
+        isOptionalString(data, 'forwardedFrom', 80) &&
+        (!('editedFlag' in data) || data.editedFlag is bool) &&
+        (!('expiresAtMs' in data) || (data.expiresAtMs is int && data.expiresAtMs >= 0)) &&
+        (!('reactionsByUid' in data) || (data.reactionsByUid is map && data.reactionsByUid.size() <= 50)) &&
+        isOptionalString(data, 'pollQuestion', 240) &&
+        (!('pollOptions' in data) || (data.pollOptions is list && data.pollOptions.size() <= 6 && (data.pollOptions.size() == 0 || data.pollOptions[0] is string))) &&
+        (!('pollVotesByUid' in data) || (data.pollVotesByUid is map && data.pollVotesByUid.size() <= 50)) &&
         data.moderationStatus in ['clean', 'flagged', 'removed'] &&
         data.reportCount is int && data.reportCount >= 0 &&
         data.readBy is list && data.readBy.size() <= 50 &&
@@ -206,7 +228,7 @@ service cloud.firestore {
         request.auth.uid == userId &&
         incoming().userId == request.auth.uid &&
         incoming().keys().hasAll(['userId', 'email', 'displayName', 'username', 'publicKeyBase64', 'safetyFingerprint', 'role', 'status', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'email', 'displayName', 'username', 'bio', 'phoneNumber', 'phoneVerified', 'verifiedBadge', 'avatarColorHex', 'publicKeyBase64', 'safetyFingerprint', 'role', 'status', 'pushEnabled', 'readReceiptsEnabled', 'autoBackupEnabled', 'backupFrequency', 'backupIncludeMedia', 'backupWifiOnly', 'lastBackupAt', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'email', 'displayName', 'username', 'bio', 'phoneNumber', 'phoneVerified', 'verifiedBadge', 'avatarColorHex', 'avatarBase64', 'publicKeyBase64', 'safetyFingerprint', 'role', 'status', 'pushEnabled', 'readReceiptsEnabled', 'autoBackupEnabled', 'backupFrequency', 'backupIncludeMedia', 'backupWifiOnly', 'lastBackupAt', 'createdAt', 'updatedAt']) &&
         isValidUserProfile(incoming()) &&
         (isBootstrappedAdmin() || (incoming().role == 'user' && incoming().status == 'active' && (!('verifiedBadge' in incoming()) || incoming().verifiedBadge == false)));
 
@@ -216,7 +238,7 @@ service cloud.firestore {
         (
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
             'displayName', 'username', 'bio', 'phoneNumber', 'phoneVerified',
-            'avatarColorHex', 'publicKeyBase64', 'safetyFingerprint',
+            'avatarColorHex', 'avatarBase64', 'publicKeyBase64', 'safetyFingerprint',
             'pushEnabled', 'readReceiptsEnabled', 'autoBackupEnabled',
             'backupFrequency', 'backupIncludeMedia', 'backupWifiOnly',
             'lastBackupAt', 'updatedAt'
@@ -257,7 +279,7 @@ service cloud.firestore {
         request.auth.uid == userId &&
         incoming().userId == request.auth.uid &&
         incoming().keys().hasAll(['userId', 'displayName', 'username', 'publicKeyBase64', 'safetyFingerprint', 'status', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['userId', 'displayName', 'username', 'bio', 'avatarColorHex', 'publicKeyBase64', 'safetyFingerprint', 'verifiedBadge', 'phoneVerified', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'username', 'bio', 'avatarColorHex', 'avatarBase64', 'publicKeyBase64', 'safetyFingerprint', 'verifiedBadge', 'phoneVerified', 'status', 'createdAt', 'updatedAt']) &&
         isValidDirectoryEntry(incoming()) &&
         incoming().status == 'active' &&
         (!('verifiedBadge' in incoming()) || incoming().verifiedBadge == false);
@@ -267,7 +289,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         (
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
-            'displayName', 'username', 'bio', 'avatarColorHex',
+            'displayName', 'username', 'bio', 'avatarColorHex', 'avatarBase64',
             'publicKeyBase64', 'safetyFingerprint', 'phoneVerified', 'updatedAt'
           ])) ||
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
@@ -281,15 +303,21 @@ service cloud.firestore {
     // ---------- Conversations ----------
     match /conversations/{convId} {
       allow get: if isSignedIn() && isValidId(convId) &&
-        (request.auth.uid in existing().memberUids || isAdmin());
+        (request.auth.uid in existing().memberUids || existing().convType == 'channel' || isAdmin());
       allow list: if isSignedIn() &&
-        (request.auth.uid in resource.data.memberUids || isBootstrappedAdmin());
+        (request.auth.uid in resource.data.memberUids || resource.data.convType == 'channel' || isBootstrappedAdmin());
 
       allow create: if isSignedIn() && isValidId(convId) &&
         incoming().createdBy == request.auth.uid &&
         request.auth.uid in incoming().memberUids &&
         incoming().keys().hasAll(['title', 'convType', 'createdBy', 'memberUids', 'memberNames', 'lastMessageLabel', 'messageCount', 'reportedCount', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['title', 'convType', 'createdBy', 'memberUids', 'memberNames', 'memberColors', 'memberPublicKeys', 'lastMessageLabel', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt', 'messageCount', 'reportedCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly([
+          'title', 'convType', 'createdBy', 'memberUids', 'memberNames', 'memberColors', 'memberPublicKeys',
+          'description', 'handle', 'pinnedMessageId', 'pinnedMessageLabel', 'pinnedBy', 'mutedBy',
+          'archivedBy', 'adminUids', 'typingByUid', 'autoDeleteSeconds',
+          'lastMessageLabel', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt',
+          'messageCount', 'reportedCount', 'createdAt', 'updatedAt'
+        ]) &&
         isValidConversation(incoming());
 
       allow update: if isSignedIn() && isValidId(convId) && isValidConversation(incoming()) &&
@@ -298,14 +326,19 @@ service cloud.firestore {
         (
           (request.auth.uid in existing().memberUids && incoming().diff(existing()).affectedKeys().hasOnly([
             'lastMessageLabel', 'lastMessageType', 'lastMessageSenderId', 'lastMessageAt',
-            'messageCount', 'reportedCount', 'memberPublicKeys', 'memberNames', 'updatedAt'
+            'messageCount', 'reportedCount', 'memberPublicKeys', 'memberNames', 'memberColors',
+            'pinnedMessageId', 'pinnedMessageLabel', 'pinnedBy', 'mutedBy', 'archivedBy',
+            'typingByUid', 'autoDeleteSeconds', 'title', 'description', 'updatedAt'
+          ])) ||
+          (existing().convType == 'channel' && incoming().diff(existing()).affectedKeys().hasOnly([
+            'memberUids', 'memberNames', 'memberColors', 'memberPublicKeys', 'updatedAt'
           ])) ||
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'reportedCount', 'updatedAt'
+            'title', 'description', 'reportedCount', 'updatedAt'
           ]))
         );
 
-      allow delete: if isValidId(convId) && isAdmin();
+      allow delete: if isValidId(convId) && (isAdmin() || (isSignedIn() && existing().createdBy == request.auth.uid));
 
       // E2EE Messages Subcollection
       match /messages/{messageId} {
@@ -321,7 +354,14 @@ service cloud.firestore {
           incoming().moderationStatus == 'clean' &&
           incoming().reportCount == 0 &&
           incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'memberUids', 'messageType', 'ciphertext', 'iv', 'encryptedKeys', 'encryptionAlgo', 'keyFingerprint', 'moderationStatus', 'reportCount', 'readBy', 'createdAt', 'updatedAt']) &&
-          incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'memberUids', 'messageType', 'ciphertext', 'iv', 'encryptedKeys', 'encryptionAlgo', 'keyFingerprint', 'mediaName', 'mediaMimeType', 'mediaSizeBytes', 'mediaInlineCipher', 'moderationStatus', 'reportCount', 'readBy', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'conversationId', 'senderId', 'senderName', 'memberUids', 'messageType',
+            'ciphertext', 'iv', 'encryptedKeys', 'encryptionAlgo', 'keyFingerprint',
+            'mediaName', 'mediaMimeType', 'mediaSizeBytes', 'mediaInlineCipher', 'audioDurationSec',
+            'replyToId', 'replyToSender', 'forwardedFrom', 'editedFlag', 'expiresAtMs',
+            'reactionsByUid', 'pollQuestion', 'pollOptions', 'pollVotesByUid',
+            'moderationStatus', 'reportCount', 'readBy', 'createdAt', 'updatedAt'
+          ]) &&
           isValidMessage(incoming());
 
         allow update: if isSignedIn() && isValidId(convId) && isValidId(messageId) && isValidMessage(incoming()) &&
@@ -329,8 +369,12 @@ service cloud.firestore {
           incoming().senderId == existing().senderId &&
           incoming().createdAt == existing().createdAt &&
           (
-            (request.auth.uid in existing().memberUids && incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'reportCount', 'moderationStatus', 'updatedAt']) &&
-              (incoming().moderationStatus == existing().moderationStatus || incoming().moderationStatus == 'flagged')) ||
+            (existing().senderId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+              'ciphertext', 'iv', 'encryptedKeys', 'editedFlag', 'readBy', 'reactionsByUid', 'pollVotesByUid', 'updatedAt'
+            ])) ||
+            (request.auth.uid in existing().memberUids && incoming().diff(existing()).affectedKeys().hasOnly([
+              'readBy', 'reportCount', 'moderationStatus', 'reactionsByUid', 'pollVotesByUid', 'updatedAt'
+            ]) && (incoming().moderationStatus == existing().moderationStatus || incoming().moderationStatus == 'flagged')) ||
             (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['moderationStatus', 'reportCount', 'updatedAt']))
           );
 

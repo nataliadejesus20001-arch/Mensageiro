@@ -11,6 +11,7 @@ import com.example.data.DecryptedMessage
 import com.example.data.DirectoryEntry
 import com.example.data.EncryptedMessage
 import com.example.data.PendingAttachment
+import com.example.data.PollDraft
 import com.example.data.SystemConfig
 import com.example.data.UiState
 import com.example.data.UserProfile
@@ -84,6 +85,14 @@ class ChatViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val publicChannelsState: StateFlow<UiState<List<Conversation>>> =
+        repository.observePublicChannels(currentUserId)
+            .map<List<Conversation>, UiState<List<Conversation>>> { UiState.Success(it) }
+            .catch { error ->
+                unwrapOrRethrow(error, "observePublicChannels") { msg -> emit(UiState.Error(msg)) }
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     val activeMessagesState: StateFlow<UiState<List<DecryptedMessage>>> =
         _activeConversationId.flatMapLatest { convId ->
             if (convId.isNullOrBlank()) {
@@ -141,7 +150,9 @@ class ChatViewModel(
             val prevMs = seenConversationTimestamps[conv.id] ?: 0L
             if (msgMs > prevMs) {
                 seenConversationTimestamps[conv.id] = msgMs
+                val isMuted = conv.mutedBy.contains(currentUserId)
                 if (pushEnabled &&
+                    !isMuted &&
                     conv.lastMessageSenderId.isNotBlank() &&
                     conv.lastMessageSenderId != currentUserId &&
                     _activeConversationId.value != conv.id
@@ -159,6 +170,50 @@ class ChatViewModel(
 
     fun selectConversation(convId: String?) {
         _activeConversationId.value = convId
+    }
+
+    fun openSavedMessages(onOpened: (String) -> Unit = {}) {
+        val current = (profileState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.openOrCreateSavedMessages(current)
+                .onSuccess { conv ->
+                    _activeConversationId.value = conv.id
+                    onOpened(conv.id)
+                }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+            _isBusy.value = false
+        }
+    }
+
+    fun createChannel(title: String, handle: String, description: String, onCreated: (String) -> Unit = {}) {
+        val current = (profileState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.createChannel(current, title, handle, description)
+                .onSuccess { conv ->
+                    _activeConversationId.value = conv.id
+                    onCreated(conv.id)
+                    _snackbarEvents.tryEmit("Canal criado com sucesso!")
+                }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+            _isBusy.value = false
+        }
+    }
+
+    fun joinChannel(channel: Conversation, onJoined: (String) -> Unit = {}) {
+        val current = (profileState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.joinChannel(current, channel)
+                .onSuccess { conv ->
+                    _activeConversationId.value = conv.id
+                    onJoined(conv.id)
+                    _snackbarEvents.tryEmit("Você entrou no canal ${conv.title}.")
+                }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+            _isBusy.value = false
+        }
     }
 
     fun startDirectChat(peer: DirectoryEntry, onOpened: (String) -> Unit) {
@@ -190,11 +245,141 @@ class ChatViewModel(
         }
     }
 
-    fun sendMessage(conversation: Conversation, text: String, attachment: PendingAttachment? = null) {
+    fun sendMessage(
+        conversation: Conversation,
+        text: String,
+        attachment: PendingAttachment? = null,
+        replyToId: String = "",
+        replyToSender: String = "",
+        audioDurationSec: Long = 0L,
+        stickerEmoji: String? = null,
+        pollDraft: PollDraft? = null
+    ) {
         val sender = (profileState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             _isBusy.value = true
-            repository.sendEncryptedMessage(conversation, sender, text, attachment)
+            repository.sendEncryptedMessage(
+                conversation = conversation,
+                sender = sender,
+                text = text,
+                attachment = attachment,
+                replyToId = replyToId,
+                replyToSender = replyToSender,
+                audioDurationSec = audioDurationSec,
+                stickerEmoji = stickerEmoji,
+                pollDraft = pollDraft
+            ).onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+            _isBusy.value = false
+        }
+    }
+
+    fun editMessage(conversation: Conversation, message: EncryptedMessage, newText: String) {
+        val sender = (profileState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.editEncryptedMessage(conversation, message, sender, newText)
+                .onSuccess { _snackbarEvents.tryEmit("Mensagem editada.") }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+            _isBusy.value = false
+        }
+    }
+
+    fun deleteMessage(convId: String, messageId: String) {
+        viewModelScope.launch {
+            repository.deleteMessage(convId, messageId)
+                .onSuccess { _snackbarEvents.tryEmit("Mensagem apagada.") }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun toggleReaction(convId: String, message: EncryptedMessage, emoji: String) {
+        viewModelScope.launch {
+            repository.toggleReaction(convId, message.id, currentUserId, emoji, message.reactionsByUid)
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun votePoll(convId: String, message: EncryptedMessage, optionIndex: Int) {
+        viewModelScope.launch {
+            repository.voteInPoll(convId, message.id, currentUserId, optionIndex, message.pollVotesByUid)
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun togglePinChat(conv: Conversation) {
+        val on = conv.pinnedBy.contains(currentUserId)
+        viewModelScope.launch {
+            repository.toggleConversationFlag(conv.id, "pinnedBy", currentUserId, on)
+                .onSuccess {
+                    _snackbarEvents.tryEmit(if (on) "Conversa desafixada." else "Conversa fixada no topo.")
+                }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun toggleMuteChat(conv: Conversation) {
+        val on = conv.mutedBy.contains(currentUserId)
+        viewModelScope.launch {
+            repository.toggleConversationFlag(conv.id, "mutedBy", currentUserId, on)
+                .onSuccess {
+                    _snackbarEvents.tryEmit(if (on) "Notificações ativadas." else "Conversa silenciada.")
+                }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun toggleArchiveChat(conv: Conversation) {
+        val on = conv.archivedBy.contains(currentUserId)
+        viewModelScope.launch {
+            repository.toggleConversationFlag(conv.id, "archivedBy", currentUserId, on)
+                .onSuccess {
+                    _snackbarEvents.tryEmit(if (on) "Conversa desarquivada." else "Conversa arquivada.")
+                }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun pinMessage(convId: String, messageId: String, label: String) {
+        viewModelScope.launch {
+            repository.pinMessage(convId, messageId, label)
+                .onSuccess { _snackbarEvents.tryEmit("Mensagem fixada no topo da conversa.") }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun unpinMessage(convId: String) {
+        viewModelScope.launch {
+            repository.unpinMessage(convId)
+                .onSuccess { _snackbarEvents.tryEmit("Mensagem desafixada.") }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun setAutoDeleteSeconds(convId: String, seconds: Long) {
+        viewModelScope.launch {
+            repository.setAutoDeleteTimer(convId, seconds)
+                .onSuccess {
+                    val label = if (seconds == 0L) "desativada" else "definida para ${formatTimerLabel(seconds)}"
+                    _snackbarEvents.tryEmit("Autodestruição $label.")
+                }
+                .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
+        }
+    }
+
+    fun setTyping(conv: Conversation, typing: Boolean) {
+        viewModelScope.launch {
+            repository.updateTypingStatus(conv.id, currentUserId, typing, conv.typingByUid)
+        }
+    }
+
+    fun forwardMessage(targetConv: Conversation, originalText: String, originalSenderName: String) {
+        val sender = (profileState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.forwardMessage(targetConv, sender, originalText, originalSenderName)
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Encaminhada para ${targetConv.displayTitleFor(currentUserId)}.")
+                }
                 .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }
             _isBusy.value = false
         }
@@ -207,14 +392,21 @@ class ChatViewModel(
         }
     }
 
-    fun savePhoneRegistration(phoneE164: String, verified: Boolean) {
+    private fun formatTimerLabel(seconds: Long): String = when {
+        seconds < 60L -> "${seconds}s"
+        seconds < 3600L -> "${seconds / 60L}min"
+        seconds < 86400L -> "${seconds / 3600L}h"
+        else -> "${seconds / 86400L}d"
+    }
+
+    fun updateProfilePhoto(avatarBase64: String) {
         viewModelScope.launch {
             _isBusy.value = true
-            repository.updatePhoneRegistration(currentUserId, phoneE164, verified)
+            repository.updateAvatar(currentUserId, avatarBase64)
                 .onSuccess {
                     _snackbarEvents.tryEmit(
-                        if (verified) "Telefone verificado via SMS e vinculado à sua conta!"
-                        else "Telefone salvo (aguardando verificação por SMS)."
+                        if (avatarBase64.isBlank()) "Foto de perfil removida."
+                        else "Foto de perfil atualizada!"
                     )
                 }
                 .onFailure { _snackbarEvents.tryEmit(friendlyFirestoreMessage(it)) }

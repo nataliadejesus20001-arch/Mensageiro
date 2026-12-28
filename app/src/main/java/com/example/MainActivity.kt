@@ -185,6 +185,7 @@ private fun AuthenticatedShell(
 
     val profileState by chatViewModel.profileState.collectAsStateWithLifecycle()
     val conversationsState by chatViewModel.conversationsState.collectAsStateWithLifecycle()
+    val publicChannelsState by chatViewModel.publicChannelsState.collectAsStateWithLifecycle()
     val directoryState by chatViewModel.directoryState.collectAsStateWithLifecycle()
     val activeConvId by chatViewModel.activeConversationId.collectAsStateWithLifecycle()
     val activeMessagesState by chatViewModel.activeMessagesState.collectAsStateWithLifecycle()
@@ -212,25 +213,73 @@ private fun AuthenticatedShell(
         }
     }
 
+    // Map of userId -> inline avatarBase64 for rendering peer photos across chats
+    val avatarsByUid = remember(directoryState) {
+        (directoryState as? UiState.Success)?.data
+            ?.associate { it.userId to it.avatarBase64 }
+            .orEmpty()
+    }
+
     // Active conversation full-screen E2EE chat view
-    val activeConversation = (conversationsState as? UiState.Success)?.data
-        ?.firstOrNull { it.id == activeConvId }
+    val allConversations = (conversationsState as? UiState.Success)?.data.orEmpty()
+    val activeConversation = allConversations.firstOrNull { it.id == activeConvId }
 
     if (activeConversation != null && currentProfile != null) {
+        val peerAvatar = activeConversation.peerUidFor(currentUserId)?.let { avatarsByUid[it] }.orEmpty()
         ChatRoomScreen(
             conversation = activeConversation,
+            allConversations = allConversations,
             currentUser = currentProfile,
             messagesState = activeMessagesState,
             crypto = chatViewModel.repository.crypto,
             isSending = isBusy,
+            peerAvatarBase64 = peerAvatar,
             onBack = { chatViewModel.selectConversation(null) },
-            onSendMessage = { text, attachment ->
-                chatViewModel.sendMessage(activeConversation, text, attachment)
+            onSendMessage = { text, attachment, replyToId, replyToSender, audioSec, sticker, pollDraft ->
+                chatViewModel.sendMessage(
+                    conversation = activeConversation,
+                    text = text,
+                    attachment = attachment,
+                    replyToId = replyToId,
+                    replyToSender = replyToSender,
+                    audioDurationSec = audioSec,
+                    stickerEmoji = sticker,
+                    pollDraft = pollDraft
+                )
+            },
+            onEditMessage = { msg, newText ->
+                chatViewModel.editMessage(activeConversation, msg, newText)
+            },
+            onDeleteMessage = { msgId ->
+                chatViewModel.deleteMessage(activeConversation.id, msgId)
+            },
+            onToggleReaction = { msg, emoji ->
+                chatViewModel.toggleReaction(activeConversation.id, msg, emoji)
+            },
+            onVotePoll = { msg, idx ->
+                chatViewModel.votePoll(activeConversation.id, msg, idx)
+            },
+            onPinMessage = { msgId, label ->
+                chatViewModel.pinMessage(activeConversation.id, msgId, label)
+            },
+            onUnpinMessage = {
+                chatViewModel.unpinMessage(activeConversation.id)
+            },
+            onTogglePinChat = { chatViewModel.togglePinChat(activeConversation) },
+            onToggleMuteChat = { chatViewModel.toggleMuteChat(activeConversation) },
+            onToggleArchiveChat = { chatViewModel.toggleArchiveChat(activeConversation) },
+            onSetAutoDeleteSeconds = { sec ->
+                chatViewModel.setAutoDeleteSeconds(activeConversation.id, sec)
+            },
+            onTyping = { typing -> chatViewModel.setTyping(activeConversation, typing) },
+            onForwardMessage = { target, text, sender ->
+                chatViewModel.forwardMessage(target, text, sender)
             },
             onMarkRead = { msg -> chatViewModel.markRead(activeConversation.id, msg) },
             onReportMessage = { msg, reason ->
                 chatViewModel.reportMessage(activeConversation.id, msg, reason)
-            }
+            },
+            onNotify = { msg -> chatViewModel.emitMessage(msg) }
         )
         return
     }
@@ -314,7 +363,17 @@ private fun AuthenticatedShell(
                         MainTab.CHATS -> ConversationsScreen(
                             currentUserId = currentUserId,
                             conversationsState = conversationsState,
+                            publicChannelsState = publicChannelsState,
+                            avatarsByUid = avatarsByUid,
                             onOpenConversation = { conv -> chatViewModel.selectConversation(conv.id) },
+                            onOpenSavedMessages = { chatViewModel.openSavedMessages() },
+                            onCreateChannel = { title, handle, desc ->
+                                chatViewModel.createChannel(title, handle, desc)
+                            },
+                            onJoinChannel = { channel -> chatViewModel.joinChannel(channel) },
+                            onTogglePin = { conv -> chatViewModel.togglePinChat(conv) },
+                            onToggleMute = { conv -> chatViewModel.toggleMuteChat(conv) },
+                            onToggleArchive = { conv -> chatViewModel.toggleArchiveChat(conv) },
                             onGoToContacts = { currentTab = MainTab.CONTACTS }
                         )
 
@@ -328,6 +387,16 @@ private fun AuthenticatedShell(
                             },
                             onCreateGroup = { title, peers ->
                                 chatViewModel.createGroupChat(title, peers) { _ ->
+                                    currentTab = MainTab.CHATS
+                                }
+                            },
+                            onCreateChannel = { title, handle, desc ->
+                                chatViewModel.createChannel(title, handle, desc) { _ ->
+                                    currentTab = MainTab.CHATS
+                                }
+                            },
+                            onOpenSavedMessages = {
+                                chatViewModel.openSavedMessages { _ ->
                                     currentTab = MainTab.CHATS
                                 }
                             }
@@ -410,9 +479,6 @@ private fun AuthenticatedShell(
                             themeMode = themeMode,
                             isBusy = isBusy,
                             onChangeTheme = onChangeTheme,
-                            onSavePhone = { phone, verified ->
-                                chatViewModel.savePhoneRegistration(phone, verified)
-                            },
                             onSaveProfile = { name, handle, bio, push, read ->
                                 val p = currentProfile ?: return@ProfileSettingsScreen
                                 chatViewModel.saveProfilePreferences(
@@ -427,6 +493,7 @@ private fun AuthenticatedShell(
                                     backupWifiOnly = p.backupWifiOnly
                                 )
                             },
+                            onUpdateAvatar = { avatarBase64 -> chatViewModel.updateProfilePhoto(avatarBase64) },
                             onRotateKeys = { chatViewModel.rotateMyKeys() },
                             onSignOut = {
                                 signOutWithCleanup(credentialManager, scope)
