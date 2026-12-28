@@ -1,0 +1,210 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado do usuário com preferências de telefone, backup e segurança.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID do Firebase Auth" },
+        "email": { "type": "string", "description": "Email verificado do Google" },
+        "displayName": { "type": "string", "description": "Nome exibido" },
+        "username": { "type": "string", "description": "Handle único" },
+        "bio": { "type": "string", "description": "Recado de perfil" },
+        "phoneNumber": { "type": "string", "description": "Telefone cadastrado em formato E.164" },
+        "phoneVerified": { "type": "boolean", "description": "Indica se o telefone foi verificado" },
+        "verifiedBadge": { "type": "boolean", "description": "Selo de verificação concedido pelo admin" },
+        "avatarColorHex": { "type": "string", "description": "Cor de destaque do avatar" },
+        "publicKeyBase64": { "type": "string", "description": "Chave pública RSA-2048 em Base64 para E2EE" },
+        "safetyFingerprint": { "type": "string", "description": "Número de segurança SHA-256" },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "pushEnabled": { "type": "boolean" },
+        "readReceiptsEnabled": { "type": "boolean" },
+        "autoBackupEnabled": { "type": "boolean" },
+        "backupFrequency": { "type": "string", "enum": ["daily", "weekly", "monthly", "manual"] },
+        "backupIncludeMedia": { "type": "boolean" },
+        "backupWifiOnly": { "type": "boolean" },
+        "lastBackupAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "displayName", "username", "publicKeyBase64", "safetyFingerprint", "role", "status", "createdAt", "updatedAt"]
+    },
+    "DirectoryEntry": {
+      "title": "DirectoryEntry",
+      "description": "Entrada pública sem PII para descoberta de contatos e troca de chaves E2EE.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "username": { "type": "string" },
+        "bio": { "type": "string" },
+        "avatarColorHex": { "type": "string" },
+        "publicKeyBase64": { "type": "string" },
+        "safetyFingerprint": { "type": "string" },
+        "verifiedBadge": { "type": "boolean" },
+        "phoneVerified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "username", "publicKeyBase64", "safetyFingerprint", "status", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Sala de conversa direta ou em grupo protegida por E2EE.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "convType": { "type": "string", "enum": ["direct", "group"] },
+        "createdBy": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberNames": { "type": "object" },
+        "memberColors": { "type": "object" },
+        "memberPublicKeys": { "type": "object" },
+        "lastMessageLabel": { "type": "string" },
+        "lastMessageType": { "type": "string" },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "messageCount": { "type": "integer" },
+        "reportedCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "convType", "createdBy", "memberUids", "memberNames", "lastMessageLabel", "messageCount", "reportedCount", "createdAt", "updatedAt"]
+    },
+    "EncryptedMessage": {
+      "title": "EncryptedMessage",
+      "description": "Mensagem criptografada de ponta a ponta (AES-256-GCM + RSA-OAEP).",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "messageType": { "type": "string", "enum": ["text", "image", "file", "audio", "system"] },
+        "ciphertext": { "type": "string" },
+        "iv": { "type": "string" },
+        "encryptedKeys": { "type": "object" },
+        "encryptionAlgo": { "type": "string" },
+        "keyFingerprint": { "type": "string" },
+        "mediaName": { "type": "string" },
+        "mediaMimeType": { "type": "string" },
+        "mediaSizeBytes": { "type": "integer" },
+        "mediaInlineCipher": { "type": "string" },
+        "moderationStatus": { "type": "string", "enum": ["clean", "flagged", "removed"] },
+        "reportCount": { "type": "integer" },
+        "readBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderId", "senderName", "memberUids", "messageType", "ciphertext", "iv", "encryptedKeys", "encryptionAlgo", "keyFingerprint", "moderationStatus", "reportCount", "readBy", "createdAt", "updatedAt"]
+    },
+    "BackupRecord": {
+      "title": "BackupRecord",
+      "description": "Metadados de backup criptografado do usuário.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "label": { "type": "string" },
+        "target": { "type": "string", "enum": ["google_drive", "local_saf"] },
+        "status": { "type": "string", "enum": ["completed", "scheduled", "pending_oauth"] },
+        "messageCount": { "type": "integer" },
+        "mediaCount": { "type": "integer" },
+        "sizeBytes": { "type": "integer" },
+        "checksumSha256": { "type": "string" },
+        "includeMedia": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "label", "target", "status", "messageCount", "mediaCount", "sizeBytes", "checksumSha256", "includeMedia", "createdAt", "updatedAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "Denúncia enviada ao painel administrativo para moderação de metadados.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "messageId": { "type": "string" },
+        "targetUserId": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "reviewed", "resolved", "dismissed"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "reporterName", "conversationId", "messageId", "targetUserId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Registro de auditoria das ações administrativas.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string" },
+        "adminEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["user", "message", "report", "system"] },
+        "targetId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminUid", "adminEmail", "action", "targetType", "targetId", "summary", "createdAt"]
+    },
+    "SystemConfig": {
+      "title": "SystemConfig",
+      "description": "Políticas globais configuráveis pelo painel administrativo.",
+      "type": "object",
+      "properties": {
+        "maxAttachmentMb": { "type": "integer" },
+        "requirePhoneVerification": { "type": "boolean" },
+        "e2eeMandatory": { "type": "boolean" },
+        "autoBackupDefaultFreq": { "type": "string", "enum": ["daily", "weekly", "monthly", "manual"] },
+        "pushAlertsEnabled": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "updatedBy": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["maxAttachmentMb", "requirePhoneVerification", "e2eeMandatory", "autoBackupDefaultFreq", "pushAlertsEnabled", "maintenanceMode", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfis privados dos usuários (PII isolada para dono e admin)."
+    },
+    "/users/{userId}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupRecord" },
+      "description": "Histórico de backups criptografados do usuário."
+    },
+    "/directory/{userId}": {
+      "schema": { "$ref": "#/entities/DirectoryEntry" },
+      "description": "Diretório público sem PII para descoberta e troca de chaves E2EE."
+    },
+    "/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Salas de conversa direta ou em grupo."
+    },
+    "/conversations/{convId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/EncryptedMessage" },
+      "description": "Mensagens criptografadas ponta a ponta."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/ModerationReport" },
+      "description": "Fila de denúncias para moderação."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Logs de auditoria administrativa."
+    },
+    "/system_config/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfig" },
+      "description": "Políticas globais do mensageiro."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "type": "object", "title": "AdminMarker", "description": "Marcador de administrador", "properties": { "email": { "type": "string" } } },
+      "description": "Lista de UIDs com privilégio administrativo."
+    }
+  }
+}

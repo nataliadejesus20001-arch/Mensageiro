@@ -1,0 +1,6 @@
+{
+  "name": "CifraChat",
+  "description": "Mensageiro privado com criptografia de ponta a ponta, envio de mídias e arquivos, notificações em tempo real, cadastro de telefone, gerenciador de backup criptografado e painel administrativo completo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
